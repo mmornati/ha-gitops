@@ -172,6 +172,9 @@
   .more { color: var(--on-bay-muted); font-size: 13px; padding: 8px 2px 0; }
   .diff { border-top: 1px solid var(--strip-rule); margin: 0; max-height: 440px; overflow: auto; font: 12px/1.5 var(--mono);
           scrollbar-color: var(--strip-muted) var(--strip); border-radius: 0 0 8px 8px; tab-size: 2; }
+  .note.after { margin-top: 16px; }
+  [data-bay="held"] .field.ok { background: var(--landed); color: var(--landed-ink); }
+  .diff .rail { padding: 4px 10px 10px; margin: 0; font-family: var(--sans, inherit); }
   .diff { animation: unfold .22s var(--ease); }
   @keyframes unfold { from { clip-path: inset(0 0 100% 0); opacity: .3; } }
   .diff span { display: block; padding: 0 12px; white-space: pre; min-width: max-content; }
@@ -400,6 +403,7 @@ function ask(title, body, yes, danger) {
 const QUEUED = {sync: "Sync queued", backup: "Backup queued", dry_run: "Dry run queued", revert: "Revert PR queued",
   discard: "Discarding local changes", merge: "Merged. Pulling it to the box", restart: "Home Assistant is restarting",
   pause: "Automatic sync paused", resume: "Automatic sync resumed",
+  allow: "Allowed. Backup queued", ignore: "Ignored. Backup queued", unallow: "The file will be checked again",
   auto_apply_on: "Merged changes will be applied", auto_apply_off: "Merged changes will not be applied"};
 
 async function command(cmd, arg) {
@@ -541,7 +545,12 @@ function pathHtml(f) {
 }
 
 function diffHtml(f) {
-  if (f.held) return `<div class="diff"><span class="n">The content of a held-back file is never shown here or sent to GitHub.</span></div>`;
+  if (f.held) {
+    const guess = f.rule === "inline credential", off = S.running ? "disabled" : "";
+    return `<div class="diff"><span class="n">${f.rule ? `Held by the rule “${esc(f.rule)}”. ` : ""}The content of a held-back file is never shown here or sent to GitHub.</span>
+      <div class="rail">${guess ? `<button class="key onpaper" data-act="allow" data-file="${esc(f.path)}" ${off}>${icon("up")}Not a secret, back it up…</button>` : ""}
+      <button class="key onpaper" data-act="ignore" data-file="${esc(f.path)}" ${off}>${icon("lock")}Ignore this file…</button></div></div>`;
+  }
   const d = diffs.get(f.path);
   if (!d || !d.body.length)
     return `<div class="diff"><span class="n">${f.status === "renamed" ? "Moved without changes." : drift.truncated ? "This diff was cut for size. See it on GitHub once it is backed up." : "No text changes to show."}</span></div>`;
@@ -597,8 +606,13 @@ function renderBays() {
     : `<p class="empty">No backup PR is open. Backed-up changes wait here until you merge them on GitHub.</p>`;
 
   $("#b-held").innerHTML = held.length
-    ? `<p class="note">${held.length === 1 ? "This looks like it contains a secret, so it stays" : "These look like they contain a secret, so they stay"} on the box. Move the value to <code>secrets.yaml</code> and use <code>!secret</code>, or add the file to <code>.gitignore</code>.</p>${listHtml(held, names)}`
+    ? `<p class="note">${held.length === 1 ? "This looks like it contains a secret, so it stays" : "These look like they contain a secret, so they stay"} on the box. Move the value to <code>secrets.yaml</code> and use <code>!secret</code>, or open a file to ignore it or to say it holds no secret.</p>${listHtml(held, names)}`
     : `<p class="empty">Nothing held back. A file whose content looks like a password, key or token would stop here instead of going to GitHub.</p>`;
+  const allowed = s.allowed || [];
+  if (allowed.length)
+    $("#b-held").insertAdjacentHTML("beforeend", `<p class="note after">You said ${allowed.length === 1 ? "this file holds" : "these files hold"} no secret. Keys and tokens are still looked for in ${allowed.length === 1 ? "it" : "them"}.</p>
+      <ul class="strips">${allowed.map((p) => `<li class="strip"><div class="row"><span class="field ok">allowed</span>${pathHtml({path: p})}
+        <button class="key onpaper act" data-act="unallow" data-file="${esc(p)}">Check it again</button></div></li>`).join("")}</ul>`);
 }
 
 function renderHistory() {
@@ -641,7 +655,7 @@ async function poll() {
     offline = false;
     const stateChanged = json !== stateJson || wasOffline;
     S = s; stateJson = json;
-    const dKey = `${s.rev}|${s.pending}|${s.pending_new}|${s.pr_branch}|${s.held.join()}`;
+    const dKey = `${s.rev}|${s.pending}|${s.pending_new}|${s.pr_branch}|${s.held.join()}|${(s.allowed || []).join()}`;
     const hKey = `${s.local_head}`;
     let driftChanged = false;
     if (!s.running && dKey !== driftKey) {
@@ -713,6 +727,14 @@ document.addEventListener("click", async (e) => {
   } else if (b.dataset.act === "merge") {
     if (await ask(`Merge backup PR #${s.pr_number}?`, `GitHub merges it into ${s.base}. The box then pulls it, and its files leave this page.`, "Merge"))
       command("merge");
+  } else if (b.dataset.act === "allow") {
+    if (await ask("Back this file up?", `${b.dataset.file} goes to GitHub with the next backup, now and after later edits. Do this only if the line that looks like a password is not one. Private keys and tokens are still held back.`, "Back it up"))
+      command("allow", b.dataset.file);
+  } else if (b.dataset.act === "ignore") {
+    if (await ask("Ignore this file?", `${b.dataset.file} is added to .gitignore and stays on the box. If ${s.base} has it, the next backup PR removes it from the repository, not from the box.`, "Ignore it"))
+      command("ignore", b.dataset.file);
+  } else if (b.dataset.act === "unallow") {
+    command("unallow", b.dataset.file);
   } else if (b.dataset.act === "discard") {
     const n = s.pending - s.held.length;
     const pr = s.pr_number ? ` Backup PR #${s.pr_number} is closed.` : "";

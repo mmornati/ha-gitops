@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.7.0
+
+Fewer files held back for nothing, and a say on the ones that are.
+
+- Change: the "inline credential" rule follows what the file is. Label files
+  of integrations (`translations/*.json`, `strings.json`) are not checked
+  with it, and source code (`.py`, `.js`, `.ts`…) only trips it with a quoted
+  literal: `password = entry.data[CONF_PASSWORD]` and `password: str | None`
+  no longer hold a file back, `password = "hunter2abc"` still does. A value
+  is counted in characters, not bytes. Key blocks and tokens are looked for
+  in every file, as before. An updated HACS integration is no longer backed
+  up by halves.
+- New: a held-back file opens in the panel with the rule that held it and
+  two actions. *Not a secret, back it up* skips the inline rule for that
+  file from then on; it is only offered for that rule, a file with a key
+  block or a token cannot be let through. *Ignore this file* adds it to
+  `.gitignore` and, if the repository has it, removes it there through the
+  next backup PR; the file stays on the box. Both are panel-only, like
+  discard and merge, and the list of allowed files lives in the app's data
+  folder, where a merged PR cannot change it.
+- Change: the notification, the `ha_gitops_secrets_held` event and the
+  per-file log lines are sent when the list of held files changes, not at
+  every backup.
+
 ## 0.6.1
 
 - Fix: the app no longer logs `bashio::addon.version is deprecated` at every

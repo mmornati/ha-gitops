@@ -36,6 +36,35 @@ class ScanTest(unittest.TestCase):
         )
         self.assertIsNone(secret_scan.scan(b"\0\0\npassword: SuperSecretPassw0rd\n"))
 
+    def test_inline_rule_follows_the_kind_of_file(self):
+        label = b'{\n  "password": "Password"\n}\n'
+        self.assertEqual(secret_scan.scan(label, path="www/data.json"), "inline credential")
+        for path in (
+            "custom_components/x/translations/en.json",
+            "custom_components/x/strings.json",
+        ):
+            self.assertIsNone(secret_scan.scan(label, path=path), path)
+        for code in (
+            b"password = entry.data[CONF_PASSWORD]\n",
+            b"    password: Optional[str] = None\n",
+            b'    "password": "password",\n',
+            b"api_key=self._api_key,\n",
+        ):
+            self.assertIsNone(secret_scan.scan(code, path="custom_components/x/api.py"), code)
+            self.assertEqual(secret_scan.scan(code, path="x.yaml"), "inline credential")
+        for code in (b'password = "hunter2abc"\n', b"  'api_key': 'abcd1234efgh',\n"):
+            self.assertEqual(secret_scan.scan(code, path="a/b.py"), "inline credential", code)
+        # A token is a token in any file, allowed or not
+        token = b'"t": "ghp_' + b"a" * 36 + b'"'
+        self.assertEqual(
+            secret_scan.scan(token, path="x/translations/en.json", inline=False), "GitHub token"
+        )
+        self.assertIsNone(secret_scan.scan(b"password: SuperSecretPassw0rd\n", inline=False))
+
+    def test_value_length_is_counted_in_characters(self):
+        self.assertIsNone(secret_scan.scan("password: пароль\n".encode()))
+        self.assertEqual(secret_scan.scan("password: парольпароль\n".encode()), "inline credential")
+
     def test_match_across_a_chunk_boundary(self):
         token = b"ghp_" + b"a" * 36
         self.assertEqual(

@@ -68,6 +68,14 @@ def seed_gitignore() -> str:
     return "\n".join(f"# {title}\n" + "\n".join(lines) + "\n" for title, lines in sections)
 
 
+def literal_line(path: str) -> str:
+    """The ``.gitignore`` line that matches exactly this file, and no other."""
+    escaped = re.sub(r"([\\*?\[\]])", r"\\\1", path)
+    if escaped.endswith(" "):
+        escaped = escaped[:-1] + "\\ "
+    return "/" + escaped
+
+
 def managed_exclude(existing: str) -> str:
     """``.git/info/exclude`` with the managed block replaced by the current one."""
     kept: list[str] = []

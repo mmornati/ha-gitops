@@ -68,13 +68,28 @@ class DriftService:
             rc, _ = await git.run("add", "-A", limit=120, extra_env=env)
             if rc != 0:
                 return None
+            # A file the user asked to ignore leaves the next backup: show it so
+            ignored = self.store.ignore_pending()
+            if ignored:
+                await git.run(
+                    "--literal-pathspecs",
+                    "rm",
+                    "-q",
+                    "--cached",
+                    "--ignore-unmatch",
+                    "--",
+                    *ignored,
+                    extra_env=env,
+                )
             rc, raw = await git.run(
                 "diff", "--cached", "--name-status", "-z", "-M", "HEAD", extra_env=env
             )
             if rc != 0:
                 return None
             files: list[dict[str, Any]] = list(parse_name_status(raw))
-            held = set(self.store.read_status().get("held") or [])
+            status = self.store.read_status()
+            held = set(status.get("held") or [])
+            rules = status.get("held_rules") or {}
             # Files the open backup PR already has exactly as they are on the box
             not_in_pr: set[str] | None = None
             if pr_branch and await git.rev(f"refs/heads/{pr_branch}"):
@@ -91,6 +106,8 @@ class DriftService:
                     not_in_pr = set(filter(None, names.split("\0")))
             for entry in files:
                 entry["held"] = entry["path"] in held and entry["status"] != "deleted"
+                if entry["held"]:
+                    entry["rule"] = str(rules.get(entry["path"], ""))
                 entry["in_pr"] = (
                     not entry["held"] and not_in_pr is not None and entry["path"] not in not_in_pr
                 )

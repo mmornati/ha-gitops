@@ -9,7 +9,7 @@ import contextlib
 import fcntl
 import json
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -72,6 +72,18 @@ class Paths:
         return self.data_dir / "held"
 
     @property
+    def held_rules(self) -> Path:
+        return self.data_dir / "held_rules.json"
+
+    @property
+    def scan_allow(self) -> Path:
+        return self.data_dir / "scan_allow"
+
+    @property
+    def ignore_pending(self) -> Path:
+        return self.data_dir / "ignore_pending"
+
+    @property
     def controller_state(self) -> Path:
         return self.data_dir / "controller_state.json"
 
@@ -130,13 +142,48 @@ class StateStore:
 
     def held(self) -> list[str]:
         """Files the last backup held back as secret-like."""
-        return [line for line in _read(self.paths.held).split("\n") if line]
+        return self._lines(self.paths.held)
 
-    def set_held(self, paths: Sequence[str]) -> None:
-        if paths:
-            atomic_write(self.paths.held, "\n".join(paths) + "\n")
+    def set_held(self, paths: Sequence[str], rules: Mapping[str, str] | None = None) -> None:
+        self._set_lines(self.paths.held, paths)
+        if paths and rules:
+            atomic_write(self.paths.held_rules, json.dumps(dict(rules)))
         else:
-            self.paths.held.unlink(missing_ok=True)
+            self.paths.held_rules.unlink(missing_ok=True)
+
+    def held_rules(self) -> dict[str, str]:
+        """path -> label of the rule that held the file back."""
+        rules = load_json(self.paths.held_rules, {})
+        return {str(k): str(v) for k, v in rules.items()} if isinstance(rules, dict) else {}
+
+    # ---- the user's decisions on held files --------------------------------
+    # Kept in the app's data folder, not in the repository: a merged PR must
+    # not be able to switch the scan off for a file.
+
+    def allowed(self) -> list[str]:
+        """Files the user said hold no secret: the inline rule skips them."""
+        return self._lines(self.paths.scan_allow)
+
+    def set_allowed(self, paths: Sequence[str]) -> None:
+        self._set_lines(self.paths.scan_allow, sorted(set(paths)))
+
+    def ignore_pending(self) -> list[str]:
+        """Files to add to ``.gitignore`` and stop tracking, until that is merged."""
+        return self._lines(self.paths.ignore_pending)
+
+    def set_ignore_pending(self, paths: Sequence[str]) -> None:
+        self._set_lines(self.paths.ignore_pending, sorted(set(paths)))
+
+    @staticmethod
+    def _lines(path: Path) -> list[str]:
+        return [line for line in _read(path).split("\n") if line]
+
+    @staticmethod
+    def _set_lines(path: Path, lines: Sequence[str]) -> None:
+        if lines:
+            atomic_write(path, "\n".join(lines) + "\n")
+        else:
+            path.unlink(missing_ok=True)
 
     # ---- controller --------------------------------------------------------
 

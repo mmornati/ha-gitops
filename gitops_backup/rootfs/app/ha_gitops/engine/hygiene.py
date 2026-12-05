@@ -51,6 +51,34 @@ def untrack_secrets(ctx: RunContext) -> None:
     for path in tracked:
         ctx.log(f"⚠ Untracking previously-committed sensitive path: {path}")
     ctx.git.with_paths("rm", "-q", "--cached", paths=tracked)
+    apply_ignores(ctx)
+
+
+def apply_ignores(ctx: RunContext) -> None:
+    """Carries out "ignore this file" from the panel.
+
+    The file gets a line in ``.gitignore`` and leaves the index; both are
+    drift, so the next backup PR shows them for review. A file the base
+    branch has stays on the list until that PR is merged: every run starts
+    from the base branch's index, where the file is still tracked.
+    """
+    git, state = ctx.git, ctx.state
+    pending = state.ignore_pending()
+    if not pending or ctx.settings.dry_run:
+        return
+    gitignore = git.repo / ".gitignore"
+    text = gitignore.read_text(encoding="utf-8", errors="surrogateescape")
+    known = set(text.splitlines())
+    lines = [line for line in map(ignore.literal_line, pending) if line not in known]
+    if lines:
+        ctx.log(f"Adding {len(lines)} file(s) to .gitignore, as asked in the panel")
+        text += "" if text.endswith("\n") or not text else "\n"
+        gitignore.write_text(
+            text + "\n".join(lines) + "\n", encoding="utf-8", errors="surrogateescape"
+        )
+    git.with_paths("rm", "-q", "--cached", "--ignore-unmatch", paths=pending)
+    base = ctx.settings.base_ref
+    state.set_ignore_pending([path for path in pending if git.rev(f"{base}:{path}")])
 
 
 def restore_base_head(ctx: RunContext) -> None:
