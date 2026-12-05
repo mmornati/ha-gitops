@@ -296,6 +296,76 @@ def test_file_with_a_literal_credential_is_held_back(box: Box) -> None:
     assert len(box.remote_branches()) == 1
 
 
+def test_integration_code_and_label_files_are_not_held(box: Box) -> None:
+    """What a HACS integration is made of: none of it is a credential."""
+    box.write("custom_components/x/translations/en.json", '{"data": {\n"password": "Password"\n}}')
+    box.write("custom_components/x/strings.json", '{\n  "api_key": "Your API key here"\n}\n')
+    box.write("custom_components/x/api.py", "password = entry.data[CONF_PASSWORD]\n")
+    box.write(
+        "custom_components/x/const.py", 'password: str | None = None\n"password": "password",\n'
+    )
+    box.write("custom_components/x/leak.py", 'api_key = "abcd1234efgh5678"\n')
+    assert box.run() == 0
+    assert box.status()["held"] == ["custom_components/x/leak.py"]
+    assert box.status()["held_rules"] == {"custom_components/x/leak.py": "inline credential"}
+
+
+def test_allowed_file_is_backed_up_but_still_checked_for_tokens(box: Box) -> None:
+    box.write("mqtt.yaml", SECRET)
+    box.write("keys.yaml", SECRET)
+    box.state.set_allowed(["mqtt.yaml", "keys.yaml"])
+    assert box.run() == 0
+    assert "mqtt.yaml" in box.remote_files(box.open_pr()[0])
+    assert box.status()["held"] == []
+    # The user's word covers the guess only: a real token is still held
+    box.write("keys.yaml", SECRET + "token: ghp_" + "a" * 36 + "\n")
+    assert box.run() == 0
+    assert box.status()["held_rules"] == {"keys.yaml": "GitHub token"}
+
+
+def test_ignored_file_leaves_the_repository_and_stays_on_the_box(box: Box) -> None:
+    odd = "z2m/conf [1].yaml"
+    box.dev_push(odd, "password: old\n")
+    box.run()
+    box.write(odd, SECRET)
+    box.write("new.yaml", SECRET)
+    assert box.run() == 0
+    assert sorted(box.status()["held"]) == ["new.yaml", odd]
+    box.state.set_ignore_pending([odd, "new.yaml"])
+    assert box.run() == 0
+    branch = box.open_pr()[0]
+    assert odd not in box.remote_files(branch)  # the PR removes it
+    assert "/new.yaml\n/z2m/conf \\[1\\].yaml\n" in box.git("show", f"{branch}:.gitignore") + "\n"
+    assert (box.config / odd).read_text() == SECRET
+    assert box.status()["held"] == []
+    # Until the removal is merged the base still has the file: it stays listed
+    assert box.state.ignore_pending() == [odd]
+    assert box.run() == 0
+    assert odd not in box.remote_files(branch)
+    assert box.git("show", f"{branch}:.gitignore").count("/new.yaml") == 1
+    box.merge_backup()
+    assert box.run() == 0
+    assert box.state.ignore_pending() == []
+    assert (box.config / odd).read_text() == SECRET
+    assert box.git("status", "--porcelain") == ""
+
+
+def test_unchanged_held_list_is_said_once(abox: Box, api: FakeApi) -> None:
+    abox.write("mqtt.yaml", SECRET)
+    abox.write("d1.yaml", "d1\n")
+    abox.run()
+    assert api.count("POST", "ha_gitops_secrets_held") == 1
+    abox.write("d2.yaml", "d2\n")
+    abox.run()
+    assert api.count("POST", "ha_gitops_secrets_held") == 1
+    assert abox.log().count("in mqtt.yaml — held back") == 1
+    assert "1 secret-like file(s) still held back from backup, as before" in abox.log()
+    assert abox.status()["held"] == ["mqtt.yaml"]
+    abox.write("other.yaml", SECRET)
+    abox.run()
+    assert api.count("POST", "ha_gitops_secrets_held") == 2
+
+
 def test_only_held_files_open_no_branch(box: Box) -> None:
     box.write("mqtt.yaml", SECRET)
     assert box.run() == 0
@@ -769,6 +839,7 @@ def test_status_json_keeps_the_contract_the_panel_reads(box: Box) -> None:
         "changed",
         "applied",
         "held",
+        "held_rules",
     }
     assert json.loads((box.data / "status.json").read_text())["mode"] == "full"
 

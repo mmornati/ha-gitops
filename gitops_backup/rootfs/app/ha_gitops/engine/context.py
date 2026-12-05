@@ -22,6 +22,7 @@ class Report:
     changed: int = 0
     applied: str = ""
     held: list[str] = field(default_factory=list)
+    held_changed: bool = False  # the list differs from the previous run's
     failed: bool = False
 
 
@@ -68,6 +69,7 @@ class RunContext:
                 "changed": self.report.changed,
                 "applied": self.report.applied,
                 "held": self.state.held(),
+                "held_rules": self.state.held_rules(),
             }
         )
         self.log(f"Status: {state}:{detail}:{extra}")

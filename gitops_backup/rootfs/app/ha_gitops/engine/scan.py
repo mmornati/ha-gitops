@@ -7,7 +7,7 @@ scan). Fails closed: if the scan cannot run or a file cannot be unstaged, the
 caller must not push.
 """
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from typing import IO
 
 from ha_gitops.adapters.git import Git, GitError
@@ -32,11 +32,13 @@ def _read_exact(stream: IO[bytes], size: int) -> Iterator[bytes]:
         yield data
 
 
-def scan_index(git: Git, paths: list[str]) -> list[tuple[str, str]]:
+def scan_index(git: Git, paths: list[str], allowed: Collection[str] = ()) -> list[tuple[str, str]]:
     """(path, rule label) for each path whose staged content trips a rule.
 
     Files of any size are scanned, in chunks, through one ``cat-file`` process.
-    A path that cannot be read from the index is reported too.
+    A path that cannot be read from the index is reported too. For a path in
+    ``allowed`` the inline ``key: value`` guess is skipped; key blocks and
+    tokens are looked for all the same.
     """
     if not paths:
         return []
@@ -61,7 +63,9 @@ def scan_index(git: Git, paths: list[str]) -> list[tuple[str, str]]:
                 cat.stdin.flush()
                 header = cat.stdout.readline().split()
                 if len(header) == 3 and header[1] == b"blob":
-                    label = secret_rules.scan_chunks(_read_exact(cat.stdout, int(header[2])))
+                    label = secret_rules.scan_chunks(
+                        _read_exact(cat.stdout, int(header[2])), path, path not in allowed
+                    )
                     cat.stdout.read(1)  # the newline after the content
                 elif len(header) == 3:  # not a blob: skip its content
                     for _ in _read_exact(cat.stdout, int(header[2]) + 1):
@@ -73,6 +77,12 @@ def scan_index(git: Git, paths: list[str]) -> list[tuple[str, str]]:
         cat.stdout.close()
         cat.wait()
     return found
+
+
+def _previous(ctx: RunContext) -> dict[str, str]:
+    """What the last scan held back, path -> rule label."""
+    rules = ctx.state.held_rules()
+    return {path: rules.get(path, "") for path in ctx.state.held()}
 
 
 def hold_back_secrets(ctx: RunContext) -> list[str]:
@@ -92,14 +102,20 @@ def hold_back_secrets(ctx: RunContext) -> list[str]:
         staged = git.records(
             "diff", "--cached", "--no-renames", "--name-only", "--diff-filter=d", "-z", *against
         )
-        found = scan_index(git, staged)
+        found = scan_index(git, staged, frozenset(ctx.state.allowed()))
     except (GitError, OSError, ValueError) as err:
         ctx.log(f"❌ Secret scan could not run; not backing up ({type(err).__name__})")
         raise ScanError from err
 
     held = [path for path, _ in found]
     in_base = {path: git.rev(f"{base}:{path}") if against else "" for path in held}
-    for path, label in found:
+    rules = dict(found)
+    # Said once: a run that holds back the same files for the same reasons as
+    # the last one logs one line and does not notify again.
+    changed = ctx.report.held_changed = rules != _previous(ctx)
+    if held and not changed:
+        ctx.log(f"⚠ {len(held)} secret-like file(s) still held back from backup, as before")
+    for path, label in found if changed else ():
         # Only the rule label and the path are logged, never the match
         ctx.log(f"⚠ Secret-like content ({label}) in {path} — held back from backup")
     try:
@@ -120,7 +136,7 @@ def hold_back_secrets(ctx: RunContext) -> list[str]:
         ctx.log("❌ Could not unstage a held file; not backing up")
         raise ScanError from err
     # Remembered for the panel, also across runs that do not scan (sync)
-    ctx.state.set_held(held)
+    ctx.state.set_held(held, rules)
     ctx.report.held = held
     return held
 
@@ -128,13 +144,13 @@ def hold_back_secrets(ctx: RunContext) -> list[str]:
 def report_held(ctx: RunContext) -> None:
     """Tells Home Assistant which files a run held back, if any."""
     held = ctx.report.held
-    if not held:
+    if not held or not ctx.report.held_changed:
         return
     listing = "\n".join(f"- {path}" for path in held)
     ctx.hass.notify(
         "HA GitOps: files held back",
         "These files look like they contain a secret, so they were NOT backed up to GitHub:\n\n"
-        f"{listing}\n\nMove the value to secrets.yaml and reference it with !secret, or add "
-        "the file to .gitignore.",
+        f"{listing}\n\nMove the value to secrets.yaml and reference it with !secret, or open "
+        "the HA GitOps panel to ignore the file or to say it holds no secret.",
     )
     ctx.hass.fire_event("secrets_held", {"files": held})

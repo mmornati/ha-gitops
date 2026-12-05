@@ -18,11 +18,28 @@ COMMANDS = {
     "discard",
     "merge",
     "restart",
+    "allow",
+    "unallow",
+    "ignore",
 }
+# These name one file, relative to /config
+PATH_COMMANDS = {"allow", "unallow", "ignore"}
+MAX_PATH = 1024
 # These change the box or the repository for good. They are taken from the
 # panel (behind Home Assistant's login) and from stdin, never from MQTT, where
 # any device with broker credentials could send them.
-PANEL_ONLY = {"discard", "merge", "restart"}
+PANEL_ONLY = {"discard", "merge", "restart"} | PATH_COMMANDS
+
+
+def safe_path(path: str) -> bool:
+    """A plain relative path: nothing a git or ``.gitignore`` line could misread."""
+    parts = path.split("/")
+    return (
+        0 < len(path) <= MAX_PATH
+        and path.isprintable()
+        and not path.startswith(("/", "-"))
+        and all(part and part not in (".", "..", ".git") for part in parts)
+    )
 
 
 def parse_command(raw: object) -> tuple[str, str] | None:
@@ -58,6 +75,9 @@ def parse_command(raw: object) -> tuple[str, str] | None:
     if cmd == "revert":
         arg = arg.lower()
         if not SHA_RE.match(arg):
+            return None
+    elif cmd in PATH_COMMANDS:
+        if not safe_path(arg):
             return None
     else:
         arg = ""  # no other command takes an argument: never carry free text along

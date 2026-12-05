@@ -30,6 +30,7 @@ from ha_gitops.controller.jobs import Job, JobQueue
 from ha_gitops.controller.mqtt import MqttBridge
 from ha_gitops.controller.pulls import PullRequestMonitor
 from ha_gitops.rules.commands import PANEL_ONLY, parse_command
+from ha_gitops.rules.secret_rules import INLINE
 from ha_gitops.rules.text import log_safe
 from ha_gitops.rules.timing import Debounce, RateLimiter, backoff_seconds
 from ha_gitops.settings import Settings
@@ -228,8 +229,30 @@ class Controller:
                 self.request("sync", "merge")  # pull it down right away
         elif cmd == "restart":
             result = await self.restart_ha()
+        elif cmd in ("allow", "ignore"):
+            result = self.decide_held(cmd, arg)
+            if result == "ok":
+                self.drift.touch()
+                self.request("full", source)  # the file goes out, or leaves, right away
+        elif cmd == "unallow":
+            self.store.set_allowed([p for p in self.store.allowed() if p != arg])
+            self.drift.touch()
         await self.publish()
         return result
+
+    def decide_held(self, cmd: str, path: str) -> str:
+        """The user's word on one held-back file: no secret in it, or ignore it."""
+        status = self.store.read_status()
+        if path not in (status.get("held") or []):
+            return "that file is not held back"
+        if cmd == "ignore":
+            self.store.set_ignore_pending([*self.store.ignore_pending(), path])
+            return "ok"
+        if (status.get("held_rules") or {}).get(path) != INLINE:
+            # A key block or a token is not a guess: it cannot be waved through
+            return "not allowed: this file holds a key or a token"
+        self.store.set_allowed([*self.store.allowed(), path])
+        return "ok"
 
     async def restart_ha(self) -> str:
         """Restarts Home Assistant, but only on a configuration that checks out."""
@@ -279,6 +302,7 @@ class Controller:
             "pending": len(files),
             "pending_new": sum(1 for f in files if not f["in_pr"] and not f["held"]),
             "held": [f["path"] for f in files if f["held"]],
+            "allowed": self.store.allowed(),
             "pr_number": pull.number if pull else "",
             "pr_url": pull.url if pull else "",
             "pr_branch": pull.branch if pull else "",

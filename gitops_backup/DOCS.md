@@ -249,7 +249,12 @@ and sorts every changed file into a bay:
   none) and pulls it straight back; `merge_method` picks merge, squash or
   rebase.
 - **Held back**: files that look like they contain a secret. Their content
-  is never shown in the panel.
+  is never shown in the panel. Open one to see the rule that held it, and to
+  decide: *Not a secret, back it up* (only for the inline `password: literal`
+  guess; the file is backed up from then on, keys and tokens are still
+  looked for in it) or *Ignore this file* (added to `.gitignore`; if the
+  repository has it, the next backup PR removes it there, never on the box).
+  Files you allowed are listed below, with *Check it again* to undo.
 - **Landed**: the history of the base branch. *Revert…* opens a PR that
   reverts a commit: nothing changes on the box until you merge it.
 

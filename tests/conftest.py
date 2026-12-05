@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ha_gitops.adapters.state import StateStore
 from ha_gitops.engine import runner
 from ha_gitops.engine.context import RunContext
 
@@ -242,6 +243,7 @@ class Box:
     def dev_push(self, name: str, content: str) -> str:
         """A change merged on GitHub; returns its commit id."""
         self.dgit("pull", "-q", "origin", "main")
+        (self.dev / name).parent.mkdir(parents=True, exist_ok=True)
         (self.dev / name).write_text(content)
         self.dgit("add", "-A")
         self.dgit("commit", "-q", "-m", f"change {name}")
@@ -257,6 +259,10 @@ class Box:
         self.dgit("push", "-q", "origin", "main")
 
     # ---- state -------------------------------------------------------------
+
+    @property
+    def state(self) -> StateStore:
+        return StateStore(self.config, self.data)
 
     def status(self) -> dict[str, Any]:
         loaded: dict[str, Any] = json.loads((self.data / "status.json").read_text())

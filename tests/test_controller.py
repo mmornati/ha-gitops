@@ -272,6 +272,39 @@ async def test_panel_only_commands_are_refused_over_mqtt(ctl: Controller) -> Non
     assert job.mode == "discard"
 
 
+async def test_decisions_on_held_files(ctl: Controller) -> None:
+    box: Box = ctl.box  # type: ignore[attr-defined]
+    box.dev_push("my key.yaml", "old\n")
+    box.git("pull", "-q", "origin", "main")
+    box.write("mqtt.yaml", "password: SuperSecretPassw0rd\n")
+    box.write("my key.yaml", "token: ghp_" + "a" * 36 + "\n")
+    rules = {"mqtt.yaml": "inline credential", "my key.yaml": "GitHub token"}
+    status = dict(box.status(), held=list(rules), held_rules=rules)
+    (box.data / "status.json").write_text(json.dumps(status))
+    for cmd in ("allow", "unallow", "ignore"):
+        assert await ctl.command(f"{cmd} mqtt.yaml", "mqtt") == "not allowed over MQTT"
+    for bad in ("../secrets.yaml", "/etc/passwd", ".git/config", "a//b", "-x", "a\nb", ""):
+        assert await ctl.command({"command": "ignore", "arg": bad}, "panel") == "unknown command"
+    assert await ctl.command("allow configuration.yaml", "panel") == "that file is not held back"
+    refused = await ctl.command({"command": "allow", "arg": "my key.yaml"}, "panel")
+    assert refused == "not allowed: this file holds a key or a token"
+    assert ctl.store.allowed() == []
+    assert len(ctl.queue) == 0
+    async with await panel(ctl) as client:
+        snap = await (await client.get("/api/diff")).json()
+        assert {f["path"]: f.get("rule") for f in snap["files"]} == rules
+        assert await ctl.command("allow mqtt.yaml", "panel") == "ok"
+        assert (await (await client.get("/api/state")).json())["allowed"] == ["mqtt.yaml"]
+    assert "full" in ctl.queue
+    assert await ctl.command("unallow mqtt.yaml", "panel") == "ok"
+    assert ctl.store.allowed() == []
+    assert await ctl.command({"command": "ignore", "arg": "my key.yaml"}, "panel") == "ok"
+    assert ctl.store.ignore_pending() == ["my key.yaml"]
+    # The file is shown as leaving the repository, not as held
+    snap = await ctl.snapshot(force=True)
+    assert {f["path"]: f["status"] for f in snap["files"]}["my key.yaml"] == "deleted"
+
+
 async def test_merge_from_the_panel(ctl: Controller) -> None:
     api: FakeApi = ctl.box.api  # type: ignore[attr-defined]
     assert await ctl.command("merge", "panel") == "there is no open backup PR"
