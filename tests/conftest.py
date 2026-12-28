@@ -38,6 +38,7 @@ class FakeApi:
         self.pulls: list[dict[str, Any]] | None = None  # None: listing fails (502)
         self.create_ok = True
         self.merge: tuple[int, dict[str, Any]] = (200, {"merged": True})
+        self.pull_state = "open"  # of any single PR asked for
         self.check_runs: Any = {"check_runs": []}
         self.statuses: Any = {"statuses": []}
         self.mqtt: dict[str, Any] | None = None
@@ -118,6 +119,8 @@ class FakeApi:
                     }
                 )
             return 201, {"html_url": url, "number": self._number}
+        if path.startswith(f"{base}/pulls/") and method == "GET":
+            return 200, {"state": self.pull_state}
         if path.startswith(f"{base}/pulls/") and method == "PUT":
             return self.merge
         if path.startswith(f"{base}/pulls/") and method == "PATCH":

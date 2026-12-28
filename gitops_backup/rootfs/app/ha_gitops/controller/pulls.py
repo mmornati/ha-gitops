@@ -20,8 +20,16 @@ class PullRequestMonitor:
         if self.pull is None:
             self.checks = "none"
             return
-        branch = self.pull.branch
+        branch, number = self.pull.branch, self.pull.number
         try:
+            closed = await asyncio.to_thread(self.github.pull_closed, number) if number else False
+            if closed:
+                # Only a backup with something to push looks for the open PR,
+                # so one merged or closed on GitHub would be shown until then.
+                if self.store.open_pr() == self.pull:  # a run may have opened another
+                    self.store.set_open_pr(None)
+                self.pull, self.checks = None, "none"
+                return
             runs, status = await asyncio.gather(
                 asyncio.to_thread(self.github.check_runs, branch),
                 asyncio.to_thread(self.github.combined_status, branch),

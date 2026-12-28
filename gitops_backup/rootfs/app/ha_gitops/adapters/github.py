@@ -55,6 +55,11 @@ class GitHub:
     def merge_pull(self, number: str, method: str) -> None:
         self._call("PUT", f"/pulls/{int(number)}/merge", {"merge_method": method})
 
+    def pull_closed(self, number: str) -> bool:
+        """True only when GitHub says so: merged, or closed without merging."""
+        found = self._dict(f"/pulls/{int(number)}")
+        return found is not None and found.get("state") == "closed"
+
     def check_runs(self, ref: str) -> dict[str, Any] | None:
         return self._dict(f"/commits/{quote(ref, safe='')}/check-runs")
 
