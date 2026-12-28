@@ -19,9 +19,10 @@ import sys
 import time
 from typing import Any
 
-from ha_gitops.adapters.git import git_env
+from ha_gitops.adapters.git import Git, GitError, git_env
 from ha_gitops.adapters.github import GitHub
 from ha_gitops.adapters.hass import HassError, HomeAssistant
+from ha_gitops.adapters.loaded import Loaded, snapshot
 from ha_gitops.adapters.state import StateStore
 from ha_gitops.controller.drift import DriftService
 from ha_gitops.controller.engine_runner import EngineRunner
@@ -37,6 +38,7 @@ from ha_gitops.settings import Settings
 
 log = logging.getLogger("ha_gitops")
 STATUS_ENTITY = "sensor.ha_gitops_status"
+FRESH_START = 300  # seconds after a start in which its files can still be noted
 MAX_RETRIGGERS = 3  # never loop on something a run cannot back up
 
 
@@ -270,9 +272,36 @@ class Controller:
         log.info("Home Assistant restart requested from the panel")
         return "ok"
 
-    async def ha_started(self) -> None:
-        self.set_restart_required(False)
+    async def ha_started(self, announced: bool = True) -> None:
+        """Notes what Home Assistant loaded, and drops the restart request.
+
+        ``announced``: its MQTT birth message came in. That is also sent when
+        only the broker connection came back, so it is checked against the
+        start time. Without it (this app just started) the request is dropped
+        only if Home Assistant is known to have restarted in the meantime.
+        """
+        started = await asyncio.to_thread(self.hass.started_at)
+        known = self.store.loaded()
+        if started is None:
+            if announced:
+                self.store.set_loaded(None)
+                self.set_restart_required(False)
+        elif known is None or not known.same_start(started):
+            self.store.set_loaded(await asyncio.to_thread(self._look_at_files, started))
+            if announced or known is not None:
+                self.set_restart_required(False)
         await self.publish()
+
+    def _look_at_files(self, started: float) -> Loaded:
+        """Too long after the start, the files on disk say nothing about it."""
+        if time.time() - started > FRESH_START:
+            return Loaded(started)
+        try:
+            git = Git(self.settings.config_dir, git_env(self.settings))
+            return Loaded(started, snapshot(git, started))
+        except (GitError, OSError) as err:
+            log.warning("Could not note the files Home Assistant loaded: %s", err)
+            return Loaded(started)
 
     def stdin_reader(self) -> None:
         for line in sys.stdin:

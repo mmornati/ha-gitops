@@ -4,6 +4,7 @@
 import contextlib
 
 from ha_gitops.adapters.hass import HassError
+from ha_gitops.adapters.loaded import not_loaded
 from ha_gitops.engine.context import RunContext
 from ha_gitops.rules import apply as rules
 
@@ -45,6 +46,20 @@ def _refresh_dashboards(ctx: RunContext) -> bool:
     return True
 
 
+def _restart_needed(ctx: RunContext, paths: list[str]) -> bool:
+    """False when Home Assistant started with these very files on disk."""
+    loaded = ctx.state.loaded()
+    if loaded is None or loaded.files is None:
+        return True
+    started = ctx.hass.started_at()
+    if started is None or not loaded.same_start(started):
+        return True  # it restarted since, and nobody looked at the files then
+    if not_loaded(ctx.git.repo, loaded.files, filter(rules.needs_restart, paths)):
+        return True
+    ctx.log("Home Assistant already started with these files; no restart needed")
+    return False
+
+
 def apply_changes(ctx: RunContext, pre: str, post: str) -> bool:
     """Applies what changed between two commits. False: the config is invalid."""
     settings, report = ctx.settings, ctx.report
@@ -59,7 +74,9 @@ def apply_changes(ctx: RunContext, pre: str, post: str) -> bool:
         )
         report.applied = "skipped"
         return True
-    todo = rules.plan(mode, ctx.git.records("diff", "--name-only", "-z", pre, post))
+    # --no-renames: the old path of a moved file counts too
+    paths = ctx.git.records("diff", "--no-renames", "--name-only", "-z", pre, post)
+    todo = rules.plan(mode, paths)
     if todo.empty:
         ctx.log("Nothing to apply for the pulled changes")
         report.applied = "none"
@@ -80,7 +97,7 @@ def apply_changes(ctx: RunContext, pre: str, post: str) -> bool:
             ctx.log(f"✅ Applied: {name}")
             done.append(name)
     restarted = False
-    if todo.restart:
+    if todo.restart and (mode == "restart" or _restart_needed(ctx, paths)):
         if mode == "restart" or settings.auto_restart:
             ctx.log("Restarting Home Assistant to apply the pulled changes")
             done.append("homeassistant.restart")

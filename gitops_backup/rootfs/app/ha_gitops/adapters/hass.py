@@ -10,6 +10,7 @@ from ha_gitops.adapters.http import HttpError, request_json
 HassError = HttpError
 EVENT_PREFIX = "ha_gitops_"
 NOTIFICATION_ID = "ha_gitops"
+STARTED_TEMPLATE = "{{ states | map(attribute='last_changed') | min | as_timestamp }}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +52,17 @@ class HomeAssistant:
 
     def restart(self) -> None:
         self.call_service("homeassistant/restart")
+
+    def started_at(self) -> float | None:
+        """About when Home Assistant started (epoch), or None when it cannot say.
+
+        No API tells, but no state can be older than the process holding it.
+        """
+        try:
+            answer = self._post("/template", {"template": STARTED_TEMPLATE}, timeout=20)
+        except HassError:
+            return None
+        return float(answer) if isinstance(answer, int | float) else None
 
     def fire_event(self, name: str, data: dict[str, Any] | None = None) -> bool:
         """Best effort: an event that cannot be sent never fails a run."""

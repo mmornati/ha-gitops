@@ -41,6 +41,7 @@ class FakeApi:
         self.check_runs: Any = {"check_runs": []}
         self.statuses: Any = {"statuses": []}
         self.mqtt: dict[str, Any] | None = None
+        self.started: float | None = None  # when Home Assistant started
         self.fail: set[str] = set()  # path fragments answered with 500
         self._number = 0
         api = self
@@ -130,6 +131,8 @@ class FakeApi:
             return (200, self.statuses) if self.statuses is not None else (404, {})
         if path == "/sup/services/mqtt":
             return (200, {"data": self.mqtt}) if self.mqtt is not None else (404, {})
+        if path == "/sup/core/api/template":
+            return 200, self.started
         if path == "/sup/core/api/config/core/check_config":
             return 200, {"result": self.check, "errors": "boom"}
         return 200, {}

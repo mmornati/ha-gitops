@@ -197,6 +197,14 @@ A restart is never done behind your back: you get a "restart required"
 notification and an `ha_gitops_restart_required` event (use it for an
 actionable phone notification), unless `auto_restart: true`.
 
+It is not asked for when Home Assistant already started with the very same
+files: update or remove an integration, restart, then merge the backup PR,
+and there is nothing left to load. For that the app notes the files that only
+load on start each time Home Assistant starts. When it could not do so (it
+was started more than five minutes after Home Assistant, or there is no MQTT
+to tell it about a restart) it asks for the restart, to be on the safe side.
+`apply_after_pull: restart` always restarts.
+
 ## Control from Home Assistant
 
 **Entities (MQTT).** With an MQTT broker set up in HA (Mosquitto, or any

@@ -61,6 +61,10 @@ def classify(path: str) -> str:
     return NONE
 
 
+def needs_restart(path: str) -> bool:
+    return classify(path) == RESTART
+
+
 @dataclass(frozen=True, slots=True)
 class ApplyPlan:
     services: tuple[str, ...] = ()

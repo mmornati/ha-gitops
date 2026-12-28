@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ha_gitops.adapters.github import PullRequest
+from ha_gitops.adapters.loaded import Loaded
 from ha_gitops.settings import load_json
 
 MAX_LOG_LINES = 500
@@ -86,6 +87,10 @@ class Paths:
     @property
     def controller_state(self) -> Path:
         return self.data_dir / "controller_state.json"
+
+    @property
+    def loaded(self) -> Path:
+        return self.data_dir / "loaded.json"
 
     @property
     def panel_index(self) -> Path:
@@ -193,6 +198,22 @@ class StateStore:
 
     def set_controller_state(self, state: dict[str, Any]) -> None:
         atomic_write(self.paths.controller_state, json.dumps(state))
+
+    # ---- what Home Assistant loaded when it started ------------------------
+
+    def loaded(self) -> Loaded | None:
+        raw = load_json(self.paths.loaded, {})
+        if not isinstance(raw, dict) or not isinstance(raw.get("started"), int | float):
+            return None
+        files = raw.get("files")
+        return Loaded(float(raw["started"]), files if isinstance(files, dict) else None)
+
+    def set_loaded(self, loaded: Loaded | None) -> None:
+        if loaded is None:
+            self.paths.loaded.unlink(missing_ok=True)
+        else:
+            files = None if loaded.files is None else dict(loaded.files)
+            atomic_write(self.paths.loaded, json.dumps({"started": loaded.started, "files": files}))
 
     # ---- run log -----------------------------------------------------------
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.1
+
+- Fix: "restart required" no longer comes back after a restart for changes
+  Home Assistant already loaded. Merging the backup PR of an integration
+  that was updated or removed before the restart asked for one more; the app
+  now notes the files that only load on start when Home Assistant starts,
+  and compares them with what a merge brings down. This works from the first
+  Home Assistant restart after the update.
+- Fix: the request is kept when only the MQTT broker was restarted, and
+  dropped when Home Assistant restarted while the app was not running.
+
 ## 0.7.0
 
 Fewer files held back for nothing, and a say on the ones that are.

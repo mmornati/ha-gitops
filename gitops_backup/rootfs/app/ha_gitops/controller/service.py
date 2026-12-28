@@ -25,7 +25,7 @@ async def run(ctl: Controller) -> None:
         await ctl.mqtt.connect()
     runners = await web.start(ctl)
     await ctl.pulls.refresh()
-    await ctl.publish()
+    await ctl.ha_started(announced=False)
     threading.Thread(target=ctl.stdin_reader, daemon=True).start()
     try:
         async with asyncio.TaskGroup() as group:
