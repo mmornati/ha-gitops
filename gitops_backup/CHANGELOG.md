@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2
+
+- Fix: a backup PR that was merged or closed on GitHub no longer stays in the
+  panel and the Open PR sensor, with its Merge button, until the next backup
+  that has something to push.
+
 ## 0.7.1
 
 - Fix: "restart required" no longer comes back after a restart for changes

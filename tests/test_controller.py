@@ -336,6 +336,40 @@ async def test_merge_from_the_panel(ctl: Controller) -> None:
     assert await ctl.pulls.merge("merge", running=False) == "there is no open backup PR"
 
 
+async def test_a_pr_merged_on_github_is_not_shown_as_open(ctl: Controller) -> None:
+    api: FakeApi = ctl.box.api  # type: ignore[attr-defined]
+    pull = PullRequest("auto-backup/x", "https://example/pr/5", "5")
+    ctl.store.set_open_pr(pull)
+    await ctl.pulls.refresh()
+    assert (await ctl.build_state())["pr_number"] == "5"
+    # GitHub does not answer the question: keep it
+    api.fail = {"/pulls/5"}
+    await ctl.pulls.refresh()
+    assert ctl.pulls.pull == pull
+    api.fail = set()
+    api.pull_state = "closed"
+    assert await ctl.command("merge", "panel") == "there is no open backup PR"
+    assert api.count("PUT", "/merge") == 0
+    assert ctl.store.open_pr() is None
+    state = await ctl.build_state()
+    assert (state["pr_number"], state["pr_checks"], state["can_merge"]) == ("", "none", False)
+
+
+async def test_a_pr_opened_while_asking_about_the_old_one_is_kept(
+    ctl: Controller, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    newer = PullRequest("auto-backup/y", "https://example/pr/6", "6")
+    ctl.store.set_open_pr(PullRequest("auto-backup/x", "https://example/pr/5", "5"))
+
+    def closed(_number: str) -> bool:
+        ctl.store.set_open_pr(newer)
+        return True
+
+    monkeypatch.setattr(ctl.pulls.github, "pull_closed", closed)
+    await ctl.pulls.refresh()
+    assert ctl.store.open_pr() == newer
+
+
 async def test_restart_needs_a_valid_config(ctl: Controller) -> None:
     api: FakeApi = ctl.box.api  # type: ignore[attr-defined]
     ctl.flags["restart_required"] = True
