@@ -389,6 +389,79 @@ async def test_engine_sync_run(ctl: Controller) -> None:
     assert box.status()["detail"] in ("dry_run", "no_changes")
 
 
+async def test_a_merged_backup_of_loaded_files_needs_no_restart(ctl: Controller) -> None:
+    """Remove an integration, restart, then merge the backup PR that says so."""
+    box: Box = ctl.box  # type: ignore[attr-defined]
+    api: FakeApi = box.api  # type: ignore[assignment]
+    gone = box.config / "custom_components/gone"
+    box.write("custom_components/gone/__init__.py", "x = 1\n")
+    box.write("custom_components/kept/__init__.py", "x = 1\n")
+    box.run()
+    box.merge_backup()
+    box.run("sync")
+
+    (gone / "__init__.py").unlink()
+    gone.rmdir()
+    box.write("custom_components/kept/__init__.py", "x = 2\n")
+    api.started = time.time()
+    ctl.flags["restart_required"] = True
+    await ctl.ha_started()
+    assert ctl.flags["restart_required"] is False
+    box.run()
+    box.merge_backup()
+    events = api.count("POST", "ha_gitops_restart_required")
+    await ctl.run_job(Job("sync", "test"))
+    assert box.status()["detail"] == "synced"
+    assert box.status()["applied"] == "none"
+    assert ctl.flags["restart_required"] is False
+    assert api.count("POST", "ha_gitops_restart_required") == events
+
+    # The same change made after the start is not loaded yet
+    box.write("custom_components/kept/__init__.py", "x = 3\n")
+    box.run()
+    box.merge_backup()
+    await ctl.run_job(Job("sync", "test"))
+    assert ctl.flags["restart_required"] is True
+
+
+async def test_only_a_real_start_drops_the_restart_request(ctl: Controller) -> None:
+    api: FakeApi = ctl.box.api  # type: ignore[attr-defined]
+    now = time.time()
+    # First start of this version: nothing says Home Assistant restarted since
+    ctl.flags["restart_required"] = True
+    api.started = now - 3600
+    await ctl.ha_started(announced=False)
+    assert ctl.flags["restart_required"] is True
+    loaded = ctl.store.loaded()
+    assert loaded is not None
+    assert loaded.files is None  # an hour later it is too late to look
+    # Only the broker came back
+    await ctl.ha_started()
+    assert ctl.flags["restart_required"] is True
+    # Home Assistant restarted while this app was down
+    api.started = now
+    await ctl.ha_started(announced=False)
+    assert ctl.flags["restart_required"] is False
+    loaded = ctl.store.loaded()
+    assert loaded is not None
+    assert loaded.files
+    # It cannot say when it started: believe the message, forget the files
+    ctl.flags["restart_required"] = True
+    api.started = None
+    await ctl.ha_started(announced=False)
+    assert ctl.flags["restart_required"] is True
+    await ctl.ha_started()
+    assert ctl.flags["restart_required"] is False
+    assert ctl.store.loaded() is None
+    # No repository to list the files of
+    (ctl.settings.config_dir / ".git").rename(ctl.settings.config_dir / "git.off")
+    api.started = now
+    await ctl.ha_started()
+    loaded = ctl.store.loaded()
+    assert loaded is not None
+    assert loaded.files is None
+
+
 async def test_worker_drains_the_queue(ctl: Controller) -> None:
     seen: list[str] = []
 
@@ -638,7 +711,10 @@ async def test_mqtt_device_state_and_commands(ctl: Controller) -> None:
     ctl.flags["restart_required"] = True
     message("homeassistant/status", b"offline")
     message("homeassistant/status", b"online")
-    await asyncio.sleep(0.05)
+    for _ in range(100):
+        await asyncio.sleep(0.02)
+        if not ctl.flags["restart_required"]:
+            break
     assert "sync" in ctl.queue
     assert "full" not in ctl.queue
     assert ctl.flags["restart_required"] is False

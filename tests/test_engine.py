@@ -6,10 +6,12 @@ Ported from the shell self-check of the bash engine, case for case.
 
 import fcntl
 import json
+import time
 from pathlib import Path
 
 import pytest
 from ha_gitops.adapters.git import Git, GitError
+from ha_gitops.adapters.loaded import Loaded, fingerprint, not_loaded, snapshot
 
 from tests.conftest import Box, FakeApi
 
@@ -581,6 +583,53 @@ def test_invalid_config_is_not_applied_and_gets_a_revert_pr(tmp_path: Path, api:
     assert "restart_required" in box.status()["applied"]
     assert not (box.data / "invalid_head").exists()
     assert api.count("POST", "ha_gitops_restart_required") == 1
+
+
+def test_restart_is_asked_for_when_the_loaded_files_are_not_known(abox: Box, api: FakeApi) -> None:
+    def pull(content: str) -> str:
+        abox.dev_push("configuration.yaml", content)
+        abox.run("sync")
+        return str(abox.status()["applied"])
+
+    def disk(content: str) -> dict[str, str]:
+        probe = abox.root / "probe"
+        probe.write_text(content)
+        return {"configuration.yaml": fingerprint(probe)}
+
+    api.started = 1000.0
+    abox.state.set_loaded(Loaded(1000.0, disk("a: 1\n")))
+    assert pull("a: 1\n") == "none"
+    assert "no restart needed" in abox.log()
+    assert pull("a: 2\n") == "restart_required"  # not what it started with
+    abox.state.set_loaded(Loaded(1000.0))
+    assert pull("a: 3\n") == "restart_required"  # nobody looked in time
+    abox.state.set_loaded(Loaded(1000.0, disk("a: 4\n")))
+    api.started = 2000.0
+    assert pull("a: 4\n") == "restart_required"  # noted for an earlier start
+    api.fail = {"/template"}
+    abox.state.set_loaded(Loaded(1000.0, disk("a: 5\n")))
+    assert pull("a: 5\n") == "restart_required"  # Home Assistant cannot say
+
+
+def test_files_changed_after_the_start_are_not_taken_for_loaded(abox: Box) -> None:
+    git = Git(abox.config, abox.env)
+    abox.write("packages/a.yaml", "a: 1\n")
+    (abox.config / "packages/link.yaml").symlink_to("a.yaml")
+    abox.write("packages/sub/old.yaml", "a: 1\n")
+    abox.write("automations.yaml", "[]\n")
+    abox.git("add", "packages")
+    (abox.config / "packages/sub/old.yaml").unlink()
+    paths = ["packages/a.yaml", "packages/link.yaml", "packages/sub/old.yaml"]
+
+    before = snapshot(git, time.time())
+    assert "automations.yaml" not in before  # has its own reload
+    assert before["packages/link.yaml"] == "link:a.yaml"
+    assert not_loaded(abox.config, before, paths) == []
+    late = snapshot(git, time.time() - 3600)  # all of it changed since, the deletion too
+    assert not_loaded(abox.config, late, paths) == paths
+    (abox.config / "packages/a.yaml").unlink()
+    (abox.config / "packages/a.yaml").mkdir()  # not a file anymore: cannot tell
+    assert not_loaded(abox.config, before, paths) == ["packages/a.yaml"]
 
 
 def test_invalid_config_without_revert_pr_only_notifies(abox: Box, api: FakeApi) -> None:
