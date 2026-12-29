@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3
+
+- Fix: the "Config" update in Home Assistant no longer stays pending after a
+  sync, with an Update button that does nothing. Without an open backup PR
+  the app sent an empty release link, and Home Assistant then ignored the
+  whole message, versions included.
+
 ## 0.7.2
 
 - Fix: a backup PR that was merged or closed on GitHub no longer stays in the

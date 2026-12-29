@@ -121,7 +121,10 @@ class MqttBridge:
                 {
                     "installed_version": (state["local_head"] or "unknown")[:7],
                     "latest_version": (state["remote_head"] or "unknown")[:7],
-                    "release_url": state["pr_url"] or None,
+                    # HA drops the whole message if this is not a URL, and
+                    # keeps the last one it got when the key is left out
+                    "release_url": state["pr_url"]
+                    or f"https://github.com/{state['repo']}/commits/{state['base']}",
                 }
             ),
             retain=True,

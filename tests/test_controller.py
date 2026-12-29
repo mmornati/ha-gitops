@@ -733,7 +733,10 @@ async def test_mqtt_device_state_and_commands(ctl: Controller) -> None:
     await ctl.publish()
     state = json.loads(client.published["ha_gitops/state"])
     assert state["mqtt"] is True
-    assert json.loads(client.published["ha_gitops/update"])["installed_version"]
+    update = json.loads(client.published["ha_gitops/update"])
+    assert update["installed_version"]
+    # No PR open: a null release_url would make HA drop the whole message
+    assert update["release_url"] == f"https://github.com/{state['repo']}/commits/{state['base']}"
 
     def message(topic: str, payload: bytes, retain: bool = False) -> None:
         client.on_message(
