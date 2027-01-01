@@ -8,6 +8,7 @@ from urllib.parse import quote
 from ha_gitops.adapters.http import HttpError, request_json
 
 GitHubError = HttpError
+MAX_PAGES = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,53 @@ class GitHub:
 
     def combined_status(self, ref: str) -> dict[str, Any] | None:
         return self._dict(f"/commits/{quote(ref, safe='')}/status")
+
+    # ---- for the require_checks gate: these raise instead of returning None,
+    # so "not allowed to look" is never taken for "nothing there" ------------
+
+    def merged_pull(self, sha: str, base: str) -> dict[str, Any] | None:
+        """The pull request that brought a commit into the base branch."""
+        found = self._call("GET", f"/commits/{quote(sha, safe='')}/pulls?per_page=100")
+        if not isinstance(found, list):
+            raise GitHubError(0, "unexpected answer when looking for the pull request")
+        merged = [
+            p
+            for p in found
+            if isinstance(p, dict)
+            and p.get("merged_at")
+            and (p.get("base") or {}).get("ref") == base
+        ]
+        exact = [p for p in merged if p.get("merge_commit_sha") == sha]
+        return next(iter(exact or merged), None)
+
+    def all_checks(self, ref: str) -> list[dict[str, Any]]:
+        """Every check run of a commit, or its workflow runs.
+
+        GitHub may refuse the check runs to a fine-grained token, whatever its
+        permissions; the workflow runs only need "Actions: read".
+        """
+        try:
+            return self._all(f"/commits/{quote(ref, safe='')}/check-runs?", "check_runs")
+        except GitHubError as err:
+            if err.status not in (403, 404):
+                raise
+        return self._all(f"/actions/runs?head_sha={quote(ref, safe='')}&", "workflow_runs")
+
+    def all_statuses(self, ref: str) -> list[dict[str, Any]]:
+        return self._all(f"/commits/{quote(ref, safe='')}/status?", "statuses")
+
+    def _all(self, path: str, key: str) -> list[dict[str, Any]]:
+        """Every page of a list that GitHub wraps in an object."""
+        items: list[dict[str, Any]] = []
+        for page in range(1, MAX_PAGES + 1):
+            found = self._call("GET", f"{path}per_page=100&page={page}")
+            part = found.get(key) if isinstance(found, dict) else None
+            if not isinstance(part, list):
+                raise GitHubError(0, f"unexpected answer when reading {key}")
+            items += part
+            if len(part) < 100:
+                return items
+        raise GitHubError(0, f"too many {key}")
 
     def _dict(self, path: str) -> dict[str, Any] | None:
         try:

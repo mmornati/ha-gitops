@@ -59,6 +59,7 @@ class Settings:
     signoff: bool = True
     apply_after_pull: str = "auto"
     auto_restart: bool = False
+    require_checks: bool = False
     on_invalid_config: str = "notify"
     merge_method: str = "merge"
     sync_mode: str = "both"
@@ -106,6 +107,7 @@ class Settings:
                 env.get("APPLY_OVERRIDE") or opts.get("apply_after_pull"), APPLY_MODES, "auto"
             ),
             auto_restart=_truthy(opts.get("auto_restart")),
+            require_checks=_truthy(opts.get("require_checks")),
             on_invalid_config=_choice(
                 opts.get("on_invalid_config"), ("notify", "revert_pr"), "notify"
             ),

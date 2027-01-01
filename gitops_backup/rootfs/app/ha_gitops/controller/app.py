@@ -33,7 +33,7 @@ from ha_gitops.controller.pulls import PullRequestMonitor
 from ha_gitops.rules.commands import PANEL_ONLY, parse_command
 from ha_gitops.rules.secret_rules import INLINE
 from ha_gitops.rules.text import log_safe
-from ha_gitops.rules.timing import Debounce, RateLimiter, backoff_seconds
+from ha_gitops.rules.timing import Debounce, RateLimiter, backoff_seconds, recheck_seconds
 from ha_gitops.settings import Settings
 
 log = logging.getLogger("ha_gitops")
@@ -113,6 +113,12 @@ class Controller:
     def pushes_enabled(self) -> bool:
         return self.settings.sync_mode in ("push", "both")
 
+    @property
+    def waiting(self) -> dict[str, Any] | None:
+        """The merged commit the last run held back (see ``require_checks``)."""
+        found = self.store.read_status().get("waiting")
+        return found if isinstance(found, dict) and found.get("checks") else None
+
     def request(self, mode: str, trigger: str, revert_sha: str = "") -> None:
         self.queue.request(mode, trigger, revert_sha)
 
@@ -147,6 +153,8 @@ class Controller:
                 self.retry_at = time.monotonic() + backoff_seconds(self.failures)
             else:
                 self.failures, self.retry_at = 0, 0.0
+                if self.waiting:
+                    self.retry_at = time.monotonic() + recheck_seconds(self.waiting["checks"])
         applied = str(status.get("applied", "")) if rc == 0 else ""
         if "restart_required" in applied:
             self.set_restart_required(True)
@@ -336,6 +344,7 @@ class Controller:
             "pr_url": pull.url if pull else "",
             "pr_branch": pull.branch if pull else "",
             "pr_checks": self.pulls.checks,
+            "waiting": self.waiting,
             "can_merge": self.pulls.can_merge(self.running),
             "paused": self.paused,
             "auto_apply": bool(self.flags.get("auto_apply", True)),

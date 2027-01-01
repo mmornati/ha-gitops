@@ -121,6 +121,8 @@ the initial import; every run after that only ever opens PRs.
   `git ls-remote` poll that does not use the REST API quota.
 - **Local edits become a PR in minutes**: a file watcher with a debounce
   adds them to **one rolling PR** instead of a new PR per run.
+- **Green only** (`require_checks`): a merged change reaches the box only once
+  its GitHub checks passed; until then nothing is written to `/config`.
 - **Safe apply**: HA config check first, then only the reloads the changed
   files need; restarts are notified, not forced (unless you opt in).
 - **Control from HA**: an MQTT device with status sensors, Sync / Back up

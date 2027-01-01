@@ -589,6 +589,33 @@ async def test_poll_queues_a_sync_when_the_remote_moved(ctl: Controller) -> None
     assert "sync" in ctl.queue
 
 
+async def test_poll_finishes_a_pull_that_waits_for_its_checks(ctl: Controller) -> None:
+    box: Box = ctl.box  # type: ignore[attr-defined]
+    sha = box.dev_push("automations.yaml", "[{alias: x}]\n")
+    object.__setattr__(ctl.settings, "poll_seconds", 0)  # a webhook asked for it
+    await triggers.poll_once(ctl)
+    assert "sync" not in ctl.queue
+    status = ctl.store.read_status()
+    waiting = {"commit": sha, "checks": "failure", "reason": "its checks failed", "url": "u"}
+    ctl.store.write_status({**status, "waiting": waiting})
+
+    async def done(*_args: object) -> int:
+        return 0
+
+    ctl.runner.run = done  # type: ignore[method-assign]
+    await ctl.run_job(Job("sync", "poll"))
+    assert 0 < ctl.retry_at - time.monotonic() <= 300
+    assert (await ctl.build_state())["waiting"] == waiting
+    await triggers.poll_once(ctl)
+    assert "sync" not in ctl.queue  # not before the delay is over
+    box.dev_push("automations.yaml", "[{alias: fixed}]\n")
+    await triggers.poll_once(ctl)
+    assert "sync" in ctl.queue  # something else was merged
+    ctl.store.write_status({**status, "waiting": {**waiting, "checks": "pending"}})
+    await ctl.run_job(Job("sync", "poll"))
+    assert ctl.retry_at <= time.monotonic()
+
+
 async def test_scheduler_and_poller_loops(ctl: Controller, monkeypatch: pytest.MonkeyPatch) -> None:
     ticks = 0
     real_sleep = asyncio.sleep

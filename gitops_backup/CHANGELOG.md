@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+- New: `require_checks` holds merged changes back until their GitHub checks
+  passed. Until then nothing is written to `/config`, so a restart of Home
+  Assistant cannot load them either. It reads the checks of the pull request
+  that was merged, so it works when CI only runs on pull requests. Off by
+  default.
+
 ## 0.7.3
 
 - Fix: the "Config" update in Home Assistant no longer stays pending after a

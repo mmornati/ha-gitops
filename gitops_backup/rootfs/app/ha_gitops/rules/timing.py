@@ -37,6 +37,15 @@ def backoff_seconds(failures: int, base: float = 60, cap: float = 3600) -> float
     return float(min(cap, base * 2 ** (failures - 1)))
 
 
+def recheck_seconds(checks: str) -> float:
+    """How long the poller waits before it looks at held-back checks again.
+
+    Running checks are looked at on every poll. The others only change when
+    somebody runs them again, or merges something else.
+    """
+    return 0 if checks == "pending" else 300
+
+
 class RateLimiter:
     """Counts events per key inside a sliding window."""
 

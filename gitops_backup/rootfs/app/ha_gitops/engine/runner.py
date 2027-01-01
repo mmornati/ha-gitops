@@ -25,6 +25,7 @@ from ha_gitops.engine.backup import backup_drift
 from ha_gitops.engine.bootstrap import bootstrap
 from ha_gitops.engine.context import MODES, RunContext
 from ha_gitops.engine.discard import discard_drift
+from ha_gitops.engine.gate import waiting_status
 from ha_gitops.engine.revert import revert_commit
 from ha_gitops.engine.sync import apply_pulled, sync_upstream
 from ha_gitops.settings import Settings
@@ -104,8 +105,13 @@ def _sync_then_backup(ctx: RunContext) -> None:
     hygiene.untrack_secrets(ctx)
     if synced.conflict:
         ctx.status("warning", "stash_conflict", synced.conflict_detail)
+    waiting, drift = ctx.report.waiting, ctx.git.out("status", "--porcelain")
+    if waiting is not None and (ctx.mode == "sync" or not drift):
+        ctx.report.changed = len(drift.splitlines())
+        waiting_status(ctx, waiting)
+        return
     if ctx.mode == "sync":
-        ctx.report.changed = len(ctx.git.out("status", "--porcelain").splitlines())
+        ctx.report.changed = len(drift.splitlines())
         if not synced.conflict:
             detail = "synced" if synced.pre != synced.post else "up_to_date"
             ctx.status("success", detail, synced.post[:7])

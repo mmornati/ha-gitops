@@ -32,14 +32,17 @@ async def poll_once(ctl: Controller) -> None:
     settings = ctl.settings
     rc, out = await ctl.git.run("ls-remote", "origin", settings.base_ref, limit=30)
     remote = out.split()[0] if rc == 0 and out.strip() else ""
+    waiting = ctl.waiting
+    if waiting and not ctl.failures and remote and remote != waiting["commit"]:
+        ctl.retry_at = 0.0  # something else was merged: no reason to hold off
     if remote and remote != ctl.remote_head:
         ctl.remote_head = remote
         await ctl.publish()
     # After failed runs the poller backs off (1 min, 2, 4… up to 1 h) instead
     # of retrying the same pull every interval.
     if (
-        ctl.pulls_enabled
-        and settings.poll_seconds > 0
+        # A pull that waits for its checks is finished here, whatever asked for it
+        ((ctl.pulls_enabled and settings.poll_seconds > 0) or waiting)
         and remote
         and not ctl.paused
         and not ctl.running

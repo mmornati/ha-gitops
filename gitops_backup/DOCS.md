@@ -25,7 +25,9 @@ github.com → **+** → **New repository** → name it (e.g. `my-ha-config`) �
 4. **Permissions → Repository permissions**:
    - **Contents**: Read and write
    - **Pull requests**: Read and write
-   - **Commit statuses**: Read-only (optional: shows the PR's CI result in HA)
+   - **Commit statuses**: Read-only (optional: shows the PR's CI result in HA;
+     needed for `require_checks`)
+   - **Actions**: Read-only (only needed for `require_checks`)
    - everything else: No access
 5. Generate, copy the `github_pat_…` value — you won't see it again
 
@@ -58,6 +60,10 @@ Copy `template/workflows/validate-ha-config.yaml` from this repository into
 `!secret` key you use (CI never sees real secrets). Then protect `main`:
 repo → Settings → Branches → require the *HA Config Validation* and
 *HA Smoke Boot* checks.
+
+Branch protection is not available on every plan for private repositories,
+and an admin can merge past it. Set `require_checks: true` to have the box
+itself refuse what did not pass (see Waiting for the checks).
 
 ## What is backed up where (best practice)
 
@@ -161,6 +167,40 @@ in progress is picked up by a follow-up backup.
 `sync_mode` chooses the triggers: `both` (default), `pull` (merged PRs
 only), `push` (local edits only) or `schedule` (only `interval_hours`, the
 pre-0.4.0 behaviour).
+
+## Waiting for the checks
+
+By default the app pulls whatever lands on the base branch. With
+`require_checks: true` it first asks GitHub whether the newest commit passed
+its checks, and pulls only on a clear yes. Anything else leaves `/config`
+untouched, so Home Assistant keeps running what it has, restarts included:
+
+| Checks | What happens |
+|---|---|
+| passed (or skipped) | pulled and applied as usual |
+| still running | looked at again on every poll |
+| failed or cancelled | held back; looked at again every 5 minutes, in case you run them again |
+| none at all | held back, 10 minutes after the commit |
+| cannot be read | held back; the reason is in the notification and the log |
+
+For everything but running checks you get a notification and an
+`ha_gitops_error` event (`reason: checks_not_passed`), once per commit and
+result. The panel shows the commit that waits. Backups of local edits go on
+in the meantime. *Sync now* looks again right away, but does not skip the
+checks; to pull anyway, turn the option off.
+
+- **CI that only runs on pull requests is fine.** The app looks up the pull
+  request that brought the commit in and reads its checks as well.
+- **Every check counts**, also those that are not required on GitHub.
+- **Only the newest commit is looked at.** A fix merged on top of a broken
+  commit gets both through. This also means that a pull request tested before
+  another one was merged vouches for a mix nobody tested; *Require branches to
+  be up to date before merging* on GitHub closes that gap.
+- **The token** needs *Commit statuses: Read-only* and *Actions: Read-only*.
+  GitHub may refuse check runs to fine-grained tokens. The app then reads the
+  GitHub Actions runs instead, and checks from other CI services only count
+  when they report a commit status.
+- It decides about pulling only. Changes already in `/config` are not undone.
 
 ## Applying merged changes
 
@@ -293,6 +333,7 @@ brings one back.
 | `signoff` | `true` | Add `Signed-off-by` (DCO) to commits |
 | `apply_after_pull` | `auto` | `auto` (targeted reloads, restart on request), `reload` (`homeassistant.reload_all`), `restart`, or `off`. Always after a passing config check, never in `dry_run` |
 | `auto_restart` | `false` | In `auto` mode, restart HA by itself when merged changes need it |
+| `require_checks` | `false` | Pull merged changes only once their GitHub checks passed (see Waiting for the checks) |
 | `on_invalid_config` | `notify` | `notify`, or `revert_pr` to also open a PR that reverts pulled changes failing the config check |
 | `merge_method` | `merge` | How the panel's Merge button merges the backup PR: `merge`, `squash` or `rebase` |
 | `sync_mode` | `both` | `both`, `pull`, `push` or `schedule` (see Real-time sync) |
@@ -321,4 +362,7 @@ Values: `success:pr_created:<url>` · `success:pr_updated:<url>` ·
 `success:discarded:<n files>` · `success:dry_run:<n files>` ·
 `error:timeout:…` · `warning:secrets_held:<n files>` (only files
 that look like they hold a secret were left, see the notification) ·
+`success:checks_pending:<sha>` · `warning:checks_failure:<sha>` ·
+`warning:checks_none:<sha>` · `warning:checks_unknown:<sha>` (merged changes
+held back by `require_checks`) ·
 `warning:…` · `error:…`
