@@ -1,6 +1,6 @@
 {
   "name": "HA GitOps (fork)",
-  "version": "0.7.3",
+  "version": "0.8.0",
   "slug": "gitops_backup",
   "description": "PR-gated GitHub sync for your Home Assistant config: real-time backup PRs, merged changes applied live, CI validates before merge",
   "url": "https://github.com/mmornati/ha-gitops",
@@ -40,6 +40,7 @@
     "signoff": true,
     "apply_after_pull": "auto",
     "auto_restart": false,
+    "require_checks": false,
     "on_invalid_config": "notify",
     "merge_method": "merge",
     "sync_mode": "both",
@@ -61,6 +62,7 @@
     "signoff": "bool",
     "apply_after_pull": "list(auto|reload|restart|off)",
     "auto_restart": "bool",
+    "require_checks": "bool?",
     "on_invalid_config": "list(notify|revert_pr)?",
     "merge_method": "list(merge|squash|rebase)?",
     "sync_mode": "list(both|pull|push|schedule)",

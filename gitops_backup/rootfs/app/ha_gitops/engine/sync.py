@@ -7,6 +7,7 @@ from ha_gitops.adapters.git import GitError
 from ha_gitops.engine import stash
 from ha_gitops.engine.apply import apply_changes
 from ha_gitops.engine.context import RunContext
+from ha_gitops.engine.gate import held_upstream, report_waiting
 from ha_gitops.engine.revert import revert_invalid_pull
 
 
@@ -18,6 +19,39 @@ class Synced:
     conflict_detail: str = ""
 
 
+def _pull_failed(ctx: RunContext) -> None:
+    ctx.status("error", "pull_rebase_failed", f"resolve manually in {ctx.settings.config_dir}")
+    ctx.hass.fire_event("error", {"reason": "pull_rebase_failed"})
+
+
+def _fork_point(ctx: RunContext) -> str:
+    """The last commit of HEAD that was on the base branch, rewritten or not."""
+    base = f"refs/remotes/origin/{ctx.settings.base_branch}"
+    return ctx.git.out("merge-base", "--fork-point", base, "HEAD", check=False)
+
+
+def _up_to_date(ctx: RunContext, tip: str) -> bool:
+    """HEAD has the tip, and not because a force-push took commits back."""
+    fork = _fork_point(ctx)
+    return ctx.git.ok("merge-base", "--is-ancestor", tip, "HEAD") and (
+        not fork or ctx.git.ok("merge-base", "--is-ancestor", fork, tip)
+    )
+
+
+def _pull_command(ctx: RunContext, checked: str) -> list[str]:
+    """Brings down exactly the commit whose checks were read, if there is one.
+
+    A plain pull would fetch again, and could bring down a commit merged in
+    the meantime. Like ``pull --rebase`` it starts at the fork point, so
+    commits that a force-push took out of the base branch are not kept.
+    """
+    base = ctx.settings.base_branch
+    if not checked:
+        return ["pull", "-q", "--rebase", "origin", base]
+    fork = _fork_point(ctx)
+    return ["rebase", "-q", "--onto", checked, fork] if fork else ["rebase", "-q", checked]
+
+
 def sync_upstream(ctx: RunContext) -> Synced | None:
     """Stash local drift, ``pull --rebase``, put the drift back.
 
@@ -25,17 +59,33 @@ def sync_upstream(ctx: RunContext) -> Synced | None:
     as it was.
     """
     git, settings = ctx.git, ctx.settings
+    checked = ""
+    if settings.require_checks:
+        if not git.ok("fetch", "-q", "origin", settings.base_branch):
+            _pull_failed(ctx)
+            return None
+        ctx.report.looked = True
+        checked = git.out("rev-parse", "FETCH_HEAD")
+        pre = git.out("rev-parse", "HEAD")
+        if _up_to_date(ctx, checked):
+            return Synced(pre, pre)
+        waiting = held_upstream(ctx, checked)
+        if waiting is not None:
+            # /config is not touched: a restart loads what ran before
+            ctx.report.waiting = waiting
+            report_waiting(ctx, waiting)
+            return Synced(pre, pre)
+    ctx.report.looked = True
     stash_sha = ""
     if git.out("status", "--porcelain"):
         git.run("stash", "-q", "--include-untracked")
         stash_sha = git.out("rev-parse", "refs/stash")
     pre = git.out("rev-parse", "HEAD")
-    if not git.ok("pull", "-q", "--rebase", "origin", settings.base_branch):
+    if not git.ok(*_pull_command(ctx, checked)):
         git.run("rebase", "--abort", check=False)
         if stash_sha:
             git.run("stash", "pop", "-q", check=False)
-        ctx.status("error", "pull_rebase_failed", f"resolve manually in {settings.config_dir}")
-        ctx.hass.fire_event("error", {"reason": "pull_rebase_failed"})
+        _pull_failed(ctx)
         return None
     post = git.out("rev-parse", "HEAD")
 

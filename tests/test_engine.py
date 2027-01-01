@@ -889,6 +889,7 @@ def test_status_json_keeps_the_contract_the_panel_reads(box: Box) -> None:
         "applied",
         "held",
         "held_rules",
+        "waiting",
     }
     assert json.loads((box.data / "status.json").read_text())["mode"] == "full"
 

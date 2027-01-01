@@ -45,6 +45,13 @@ configuration:
     description: >-
       In "auto" mode, restart Home Assistant by itself (after a passing config
       check) when merged changes need it, instead of only notifying you.
+  require_checks:
+    name: Wait for the checks
+    description: >-
+      Pull merged changes only once their GitHub checks passed. While they
+      run, when they fail, or when they cannot be read, nothing is written to
+      /config and Home Assistant keeps running what it has. Turn it on only
+      when your repository runs checks: a commit without any is held back.
   on_invalid_config:
     name: When pulled changes fail the config check
     description: >-

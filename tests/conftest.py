@@ -41,6 +41,10 @@ class FakeApi:
         self.pull_state = "open"  # of any single PR asked for
         self.check_runs: Any = {"check_runs": []}
         self.statuses: Any = {"statuses": []}
+        self.commit_pulls: Any = []  # PRs a commit belongs to
+        self.runs_of: dict[str, list[dict[str, Any]]] = {}  # check runs by commit
+        self.workflow_runs: list[dict[str, Any]] = []
+        self.deny: set[str] = set()  # path fragments the token may not read (403)
         self.mqtt: dict[str, Any] | None = None
         self.started: float | None = None  # when Home Assistant started
         self.fail: set[str] = set()  # path fragments answered with 500
@@ -95,6 +99,8 @@ class FakeApi:
     def route(self, method: str, path: str, body: Any) -> tuple[int, Any]:
         if any(fragment in path for fragment in self.fail):
             return 500, {"message": "boom"}
+        if any(fragment in path for fragment in self.deny):
+            return 403, {"message": "Resource not accessible by personal access token"}
         if path.startswith("/gh/redirect"):
             return 302, f"{self.url}/gh/elsewhere"
         if path.startswith("/gh/garbage"):
@@ -128,6 +134,14 @@ class FakeApi:
                 number = int(path.rsplit("/", 1)[1])
                 self.pulls[:] = [p for p in self.pulls if p["number"] != number]
             return 200, {}
+        path, _, query = path.partition("?")
+        if path.startswith(f"{base}/commits/") and path.endswith("/pulls"):
+            return 200, self.commit_pulls
+        if path == f"{base}/actions/runs":
+            sha = query.partition("head_sha=")[2].partition("&")[0]
+            return 200, {"workflow_runs": [r for r in self.workflow_runs if r["head_sha"] == sha]}
+        if path.endswith("/check-runs") and path.split("/")[-2] in self.runs_of:
+            return 200, {"check_runs": self.runs_of[path.split("/")[-2]]}
         if path.endswith("/check-runs"):
             return (200, self.check_runs) if self.check_runs is not None else (404, {})
         if path.endswith("/status") and path.startswith(base):

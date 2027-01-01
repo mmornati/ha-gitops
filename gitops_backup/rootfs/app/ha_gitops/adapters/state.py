@@ -69,6 +69,10 @@ class Paths:
         return self.data_dir / "invalid_head"
 
     @property
+    def held_head(self) -> Path:
+        return self.data_dir / "held_head"
+
+    @property
     def held(self) -> Path:
         return self.data_dir / "held"
 
@@ -144,6 +148,13 @@ class StateStore:
             self.paths.invalid_head.unlink(missing_ok=True)
         else:
             atomic_write(self.paths.invalid_head, sha + "\n")
+
+    def held_head(self) -> str:
+        """The commit and check result the user was last told about."""
+        return _read(self.paths.held_head)
+
+    def set_held_head(self, told: str) -> None:
+        atomic_write(self.paths.held_head, told + "\n")
 
     def held(self) -> list[str]:
         """Files the last backup held back as secret-like."""

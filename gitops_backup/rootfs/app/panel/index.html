@@ -374,6 +374,8 @@ const RESULT = {
   discarded: "Local changes were discarded", revert_pr: "A revert PR was opened", revert: "The revert could not be prepared",
   branch_pushed: "The branch was pushed, but the PR could not be opened", timeout: "The run took too long and was stopped",
   config: "The GitHub repository or token is missing", secret_scan: "The secret scan could not run, so nothing was pushed",
+  checks_pending: "Merged changes wait for their checks", checks_failure: "Merged changes were held back: their checks failed",
+  checks_none: "Merged changes were held back: they have no checks", checks_unknown: "Merged changes were held back: their checks could not be read",
   bootstrap: "The initial import was pushed", git: "A git command failed, see the run log",
 };
 const CHANGE = {added: "new", modified: "edit", deleted: "gone", renamed: "moved"};
@@ -453,7 +455,7 @@ function renderState() {
     if (nPr > 0) parts.push(`${plural(nPr, "file")} waiting in backup PR${s.pr_number ? " #" + s.pr_number : ""}${checksFailed ? " (checks failed)" : ""}`);
     if (s.held.length) parts.push(`${plural(s.held.length, "file")} held back`);
     const agree = behind ? "GitHub has changes the box has not pulled yet." : "The box and GitHub agree.";
-    line = parts.length ? `${behind ? agree + " " : ""}On the box: ${parts.join(", ")}.` : `${agree} Nothing is waiting.`;
+    line = parts.length ? `${behind ? agree + " " : ""}On the box: ${parts.join(", ")}.` : `${agree}${s.waiting ? "" : " Nothing is waiting."}`;
   }
   $("#summary").textContent = line;
   const result = RESULT[s.detail] || s.detail || "";
@@ -490,7 +492,11 @@ function renderState() {
   if (s.held.length)
     note("held", "Held", s.held.length === 1 ? "1 file looks like it contains a secret and stays on the box." : `${s.held.length} files look like they contain a secret and stay on the box.`,
       `<button class="key onpaper" data-act="held">${icon("lock")}Show ${s.held.length === 1 ? "it" : "them"}</button>`);
-  if (s.retry_in > 0)
+  if (s.waiting)
+    note(s.waiting.checks === "pending" ? "info" : "warn", s.waiting.checks === "pending" ? "Waiting" : "Not pulled",
+      `Commit ${s.waiting.commit.slice(0, 7)} was merged but not pulled: ${s.waiting.reason}. The box keeps its current configuration.`,
+      `<a class="key onpaper" href="${esc(s.waiting.url)}" target="_blank" rel="noopener">${icon("out")}See it on GitHub</a>`);
+  if (s.retry_in > 0 && !s.waiting)
     note("info", "Waiting", `The last runs failed, so automatic pulls wait ${Math.ceil(s.retry_in / 60)} min before trying again.`);
   if (s.paused)
     note("info", "Paused", "Automatic sync is paused. Nothing runs until you resume it or press a key.",
