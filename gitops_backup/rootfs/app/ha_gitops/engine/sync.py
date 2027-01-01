@@ -24,6 +24,20 @@ def _pull_failed(ctx: RunContext) -> None:
     ctx.hass.fire_event("error", {"reason": "pull_rebase_failed"})
 
 
+def _fork_point(ctx: RunContext) -> str:
+    """The last commit of HEAD that was on the base branch, rewritten or not."""
+    base = f"refs/remotes/origin/{ctx.settings.base_branch}"
+    return ctx.git.out("merge-base", "--fork-point", base, "HEAD", check=False)
+
+
+def _up_to_date(ctx: RunContext, tip: str) -> bool:
+    """HEAD has the tip, and not because a force-push took commits back."""
+    fork = _fork_point(ctx)
+    return ctx.git.ok("merge-base", "--is-ancestor", tip, "HEAD") and (
+        not fork or ctx.git.ok("merge-base", "--is-ancestor", fork, tip)
+    )
+
+
 def _pull_command(ctx: RunContext, checked: str) -> list[str]:
     """Brings down exactly the commit whose checks were read, if there is one.
 
@@ -34,9 +48,7 @@ def _pull_command(ctx: RunContext, checked: str) -> list[str]:
     base = ctx.settings.base_branch
     if not checked:
         return ["pull", "-q", "--rebase", "origin", base]
-    fork = ctx.git.out(
-        "merge-base", "--fork-point", f"refs/remotes/origin/{base}", "HEAD", check=False
-    )
+    fork = _fork_point(ctx)
     return ["rebase", "-q", "--onto", checked, fork] if fork else ["rebase", "-q", checked]
 
 
@@ -55,7 +67,7 @@ def sync_upstream(ctx: RunContext) -> Synced | None:
         ctx.report.looked = True
         checked = git.out("rev-parse", "FETCH_HEAD")
         pre = git.out("rev-parse", "HEAD")
-        if git.ok("merge-base", "--is-ancestor", checked, "HEAD"):
+        if _up_to_date(ctx, checked):
             return Synced(pre, pre)
         waiting = held_upstream(ctx, checked)
         if waiting is not None:

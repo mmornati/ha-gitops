@@ -23,6 +23,7 @@ class GitHub:
         self.repo = repo
         self._base = f"{api.rstrip('/')}/repos/{repo}"
         self._timeout = timeout
+        self.actions_only = False  # check runs were refused, see all_checks
         self._headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -96,6 +97,7 @@ class GitHub:
         except GitHubError as err:
             if err.status not in (403, 404):
                 raise
+        self.actions_only = True
         return self._all(f"/actions/runs?head_sha={quote(ref, safe='')}&", "workflow_runs")
 
     def all_statuses(self, ref: str) -> list[dict[str, Any]]:

@@ -47,6 +47,11 @@ def held_upstream(ctx: RunContext, commit: str) -> Waiting | None:
         if err.status in (401, 403, 404):
             reason += "; the token needs Actions and Commit statuses: read-only"
         return Waiting(commit, "unknown", reason, url)
+    if ctx.github.actions_only:
+        ctx.log(
+            "GitHub refused the check runs to this token: only GitHub Actions runs and commit "
+            "statuses were looked at"
+        )
     checks = summarize_checks({"check_runs": runs}, {"statuses": statuses})
     if checks == "success":
         ctx.log(f"Checks passed for {commit[:7]}")

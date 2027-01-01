@@ -190,7 +190,8 @@ in the meantime. *Sync now* looks again right away, but does not skip the
 checks; to pull anyway, turn the option off.
 
 - **CI that only runs on pull requests is fine.** The app looks up the pull
-  request that brought the commit in and reads its checks as well.
+  request that brought the commit in and reads its checks as well. Once those
+  passed it does not wait for a workflow that only starts after the merge.
 - **Every check counts**, also those that are not required on GitHub.
 - **Only the newest commit is looked at.** A fix merged on top of a broken
   commit gets both through. This also means that a pull request tested before

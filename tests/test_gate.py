@@ -200,6 +200,7 @@ def test_a_token_that_may_not_read_check_runs_uses_the_workflow_runs(
     api.workflow_runs = [{**PASSED, "head_sha": head}]
     gated.run("sync")
     pulled(gated)
+    assert "only GitHub Actions runs" in gated.log()
 
 
 @pytest.mark.parametrize("denied", [{"/check-runs", "/actions/"}, {"/status"}])
@@ -264,6 +265,28 @@ def test_up_to_date_asks_github_nothing(gated: Box, api: FakeApi) -> None:
     gated.run("sync")
     assert gated.line().startswith("success:up_to_date")
     assert api.count("GET", "/commits/") == 0
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_a_base_branch_that_was_rolled_back_is_followed(
+    abox: Box, api: FakeApi, required: bool
+) -> None:
+    abox.options["require_checks"] = required
+    good = abox.dgit("rev-parse", "HEAD")
+    bad = abox.dev_push("automations.yaml", NEW)
+    api.runs_of = {good: [FAILED], bad: [PASSED]}
+    abox.run("sync")
+    pulled(abox)
+    abox.dgit("reset", "-q", "--hard", good)
+    abox.dgit("push", "-q", "--force", "origin", "main")
+    if required:
+        abox.run("sync")
+        assert abox.git("rev-parse", "HEAD") == bad
+        assert abox.status()["waiting"]["commit"] == good
+        api.runs_of[good] = [PASSED]
+    abox.run("sync")
+    assert abox.git("rev-parse", "HEAD") == good
+    assert abox.read("automations.yaml") == OLD
 
 
 def test_every_page_is_read_and_odd_answers_are_errors(
